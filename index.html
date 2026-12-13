@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Lectures">
+<title>Mes lectures</title>
+<style>
+:root{color-scheme:dark;--bg:#101713;--card:#19231d;--ink:#e8efe9;--soft:#9daea3;--line:#2e3d34;--acc:#7fcca5;--on:#0d1a13;--hl:#6b5a12}
+*{box-sizing:border-box;font-family:-apple-system,Helvetica,Arial,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45;padding:env(safe-area-inset-top) 14px calc(90px + env(safe-area-inset-bottom))}
+input,select,textarea,button{font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%}
+label{display:block;margin-top:10px;color:var(--soft);font-size:14px}
+input[type=checkbox]{width:auto}
+button.p{background:var(--acc);color:var(--on)}
+.row{display:flex;gap:8px;margin:8px 0}
+.book{display:flex;gap:10px;text-align:left;margin:6px 0}
+.book img,.cover{width:44px;height:66px;object-fit:cover;flex:none}
+small{color:var(--soft);display:block}
+mark{background:var(--hl);color:inherit}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}
+header{display:flex;justify-content:flex-end;padding-top:8px}
+header button{width:auto}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;background:var(--bg);border-top:1px solid var(--line);padding:8px 14px calc(8px + env(safe-area-inset-bottom))}
+nav .on{background:var(--acc);color:var(--on)}
+button,select,input[type=checkbox],input[type=file]{cursor:pointer;-webkit-tap-highlight-color:transparent}
+@media(hover:hover){button:hover,select:hover{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}}
+button:active,select:active{border-color:var(--acc);filter:brightness(1.35);transform:scale(.98)}
+</style></head><body>
+<header><button id="burger" aria-label="Menu">☰</button></header><main id="app"></main><nav><button id="n-todo">À lire</button><button id="n-done">Lu</button></nav>
+<script>
+const KEY='lectures.v1', ST={todo:'À lire',doing:'En cours',done:'Lu'};
+const app=document.getElementById('app');
+let db={books:[],goals:{}}, locked=false, filter='', query='';
+try{const r=localStorage.getItem(KEY); if(r){const d=JSON.parse(r); if(!Array.isArray(d.books))throw 0; db=d; db.goals=db.goals||{};}}
+catch(e){locked=true}
+function save(){
+  if(locked){alert('Données illisibles : rien n’est enregistré. Restaure une sauvegarde.');return}
+  try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){alert('Enregistrement impossible sur ce navigateur.')}
+}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const today=()=>new Date().toLocaleDateString('sv');
+const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g,'');
+const $=id=>document.getElementById(id);
+const newBook=o=>Object.assign({id:uid(),title:'',author:'',status:'todo',start:'',end:'',year:'',rating:'',review:'',quotes:'',summary:'',cover:'',imported:false,genre:'',mood:'',pages:'',pub:'',pubRating:'',owned:false},o);
+db.books=db.books.map(b=>newBook(b));
+const exists=(t,a)=>db.books.some(b=>norm(b.title)===norm(t)&&norm(b.author)===norm(a));
+const yearOf=b=>b.end?b.end.slice(0,4):String(b.year||'');
+
+let tab='todo', sort='title';
+const hours=b=>b.pages?Math.max(1,Math.round(b.pages/(db.speed||40))):0;
+function home(){
+  ['todo','done'].forEach(k=>$('n-'+k).className=k===tab?'on':'');
+  const y=String(new Date().getFullYear()), goal=db.goals[y]||'';
+  const n=db.books.filter(b=>b.status==='done'&&yearOf(b)===y).length;
+  const sorts={title:'Titre',genre:'Genre',mood:'Ambiance',time:'Durée de lecture',rating:'Note',pub:'Première publication'};
+  app.innerHTML=`<h1>${tab==='todo'?'À lire':'Lu'}</h1>
+  ${locked?'<p class="box">Données illisibles. Restaure une sauvegarde.</p>':''}
+  ${tab==='done'?`<p class="box">${n} lu(s) en ${y}${goal?' sur '+esc(goal):''}</p>`:''}
+  <button class="p" id="add">Ajouter un livre</button>
+  <div class="row"><input id="q" placeholder="Titre ou auteur" value="${esc(query)}">
+  ${tab==='todo'?`<select id="sort">${Object.entries(sorts).map(([k,v])=>`<option value="${k}" ${k===sort?'selected':''}>Tri : ${v}</option>`).join('')}</select>`:''}</div>
+  <div id="list"></div>`;
+  $('add').onclick=add;
+  $('q').oninput=e=>{query=e.target.value;list()};
+  if($('sort'))$('sort').onchange=e=>{sort=e.target.value;list()};
+  list();
+}
+function list(){
+  const key={title:b=>b.title,genre:b=>b.genre,mood:b=>b.mood,time:hours,rating:b=>Number(b.pubRating),pub:b=>Number(b.pub)}[tab==='todo'?sort:'title'];
+  const items=db.books.filter(b=>(tab==='done'?b.status==='done':b.status!=='done')&&norm(b.title+b.author).includes(norm(query)))
+  .sort((a,b)=>{const x=key(a),z=key(b);if(!x||!z)return x?-1:z?1:0;return sort==='rating'&&tab==='todo'?z-x:String(x).localeCompare(String(z),'fr',{numeric:true})});
+  $('list').innerHTML=items.map(b=>`<button class="book" data-id="${esc(b.id)}">${b.cover?`<img src="${esc(b.cover)}" alt="">`:''}<span>${esc(b.title)}<small><mark>${esc(b.author||'Auteur inconnu')}</mark> ${b.status==='doing'?'En cours':''}</small><small>${esc([b.genre,b.mood,hours(b)&&'env. '+hours(b)+' h',b.pubRating&&b.pubRating+'/5',b.pub].filter(Boolean).join(', '))}</small></span></button>`).join('')||'<p>Aucun livre ici. Ajoutes-en un ou importe ta liste depuis le menu.</p>';
+  $('list').querySelectorAll('button').forEach(e=>e.onclick=()=>detail(db.books.find(b=>b.id===e.dataset.id)));
+}
+function menu(){
+  app.innerHTML=`<h1>Menu</h1><h2>Charger des livres</h2>
+  <button id="i1">Importer ma note</button><div class="row"><button id="ol">Compléter les infos (Open Library)</button></div><p id="prog"></p>
+  <h2>Paramètres</h2>
+  <label>Objectif annuel<input id="goal" type="number" inputmode="numeric" value="${esc(db.goals[new Date().getFullYear()]||'')}"></label>
+  <label>Pages lues par heure<input id="speed" type="number" inputmode="numeric" value="${esc(db.speed||40)}"></label>
+  <h2>Sauvegarde</h2><button id="exp">Sauvegarder</button>
+  <label>Restaurer<input id="res" type="file" accept=".json,application/json"></label>
+  <div class="row"><button id="wipe">Tout effacer</button></div>
+  <h2>Test</h2><button id="demo">Charger les livres de test</button><div class="row"><button id="undemo">Retirer les livres de test</button></div>`;
+  $('i1').onclick=importer;
+  $('ol').onclick=async e=>{
+    e.target.disabled=true;const l=db.books.filter(b=>!b.pages||!b.genre||!b.pub);let n=0;
+    for(const[i,b]of l.entries()){const p=$('prog');if(p)p.textContent=(i+1)+' / '+l.length;if(await enrich(b)){n++;save()}await new Promise(r=>setTimeout(r,1100))}
+    const p=$('prog');if(p)p.textContent=n+' livre(s) trouvé(s) sur '+l.length+'. Vérifie les fiches.';e.target.disabled=false;
+  };
+  $('demo').onclick=()=>{
+    TESTS.forEach(([title,author,done,genre,mood,pages,pub,pubRating])=>{if(!exists(title,author))db.books.push(newBook({title,author,status:done?'done':'todo',year:done?'2026':'',genre,mood,pages,pub,pubRating,test:true}))});
+    save();tab='todo';home();
+  };
+  $('undemo').onclick=()=>{db.books=db.books.filter(b=>!b.test);save();home()};
+  let armed=false;
+  $('wipe').onclick=e=>{if(!armed){armed=true;e.target.textContent='Toucher encore pour tout effacer';return}db={books:[],goals:{}};locked=false;save();home()};
+  $('goal').onchange=e=>{db.goals[new Date().getFullYear()]=e.target.value;save()};
+  $('speed').onchange=e=>{db.speed=Number(e.target.value)||40;save()};
+  $('exp').onclick=backup;$('res').onchange=restore;
+}
+// Titre, auteur, lu, genre, ambiance, pages, année, note. Valeurs d’essai, non vérifiées.
+const TESTS=[
+['L’anomalie','Letellier',0,'Roman','Intrigant',330,2020,4.1],
+['The power of creative destruction','Philippe Aghion',0,'Économie et gestion','Exigeant',390,2021,4.3],
+['Mass flourishing','Edmund Phelps',0,'Économie et gestion','Exigeant',380,2013,3.8],
+['The innovator’s dilemma','Christensen',1,'Économie et gestion','Stimulant',290,1997,4],
+['the innovator’sDNA','Christensen',1,'Économie et gestion','Stimulant',300,2011,3.9],
+['Les comptes de groupe en France. Origines, enjeux et pratiques de la consolidation des comptes','Didier Bensadon',0,'Histoire','',"",'',''],
+['Propaganda','Edward Bernays',0,'Société et politique','Critique',170,1928,3.7],
+['Le cœur est un chasseur solitaire','Carson McCullers',0,'Roman','Mélancolique',440,1940,4.2],
+['La fille de la supérette','Sayaka Murata',0,'Roman','Décalé',140,2016,3.6]
+];
+$('burger').onclick=menu;
+['todo','done'].forEach(k=>$('n-'+k).onclick=()=>{tab=k;home()});
+const GENRES=[[/econom|business|management|innovation|accounting/i,'Économie et gestion'],[/science fiction/i,'Science-fiction'],[/thriller|detective|mystery/i,'Policier'],[/fiction|novel/i,'Roman'],[/histor/i,'Histoire'],[/politic|propaganda|social/i,'Société et politique'],[/philosoph/i,'Philosophie']];
+async function enrich(b){
+  try{
+    const p=new URLSearchParams({title:b.title,limit:1,fields:'first_publish_year,number_of_pages_median,subject,ratings_average'});
+    if(b.author)p.set('author',b.author.split(',')[0]);
+    const r=await fetch('https://openlibrary.org/search.json?'+p);
+    const d=(await r.json()).docs?.[0];if(!d)return false;
+    const g=GENRES.find(g=>g[0].test((d.subject||[]).join(';')));
+    b.pub=b.pub||d.first_publish_year||'';b.pages=b.pages||d.number_of_pages_median||'';
+    b.genre=b.genre||(g?g[1]:'');b.pubRating=b.pubRating||(d.ratings_average?d.ratings_average.toFixed(1):'');
+    return true;
+  }catch(e){return false}
+}
+async function search(title,author,out,pick){
+  out.innerHTML='<p>Recherche…</p>';
+  const q=[title&&'intitle:'+title,author&&'inauthor:'+author].filter(Boolean).join(' ');
+  try{
+    const r=await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&q='+encodeURIComponent(q));
+    if(!r.ok)throw r.status;
+    const res=((await r.json()).items||[]).map(i=>{const v=i.volumeInfo;return{genre:(v.categories||[])[0]||'',pages:v.pageCount||'',pubRating:v.averageRating||'',title:v.title||'',author:(v.authors||[]).join(', '),summary:v.description||'',cover:(v.imageLinks?.thumbnail||'').replace('http:','https:'),info:[v.publishedDate,v.language,v.description?'résumé':'sans résumé'].filter(Boolean).join(', ')}});
+    out.innerHTML=res.map((x,i)=>`<button class="book" data-i="${i}">${x.cover?`<img src="${esc(x.cover)}" alt="">`:''}<span>${esc(x.title)}<small>${esc(x.author)}</small><small>${esc(x.info)}</small></span></button>`).join('')||'<p>Aucun résultat. Corrige le titre ou saisis le livre à la main.</p>';
+    out.querySelectorAll('button').forEach(e=>e.onclick=async()=>{const{info,...x}=res[e.dataset.i];out.innerHTML='<p>Chargement…</p>';await enrich(x);out.innerHTML='';pick(x)});
+  }catch(e){out.innerHTML=`<p>Recherche indisponible (${esc(e.message||e)}). Réessaie plus tard.</p>`}
+}
+
+function add(){
+  app.innerHTML=`<button id="back">Retour</button><h2>Nouveau livre</h2>
+  <label>Titre<input id="t"></label><label>Auteur<input id="a"></label>
+  <div class="row"><button class="p" id="s">Chercher</button><button id="m">Saisir sans chercher</button></div><div id="out"></div>`;
+  $('back').onclick=home;
+  const create=o=>{
+    if(!o.title){alert('Indique un titre.');return}
+    if(exists(o.title,o.author)){alert('Ce livre est déjà dans ton journal.');return}
+    const b=newBook(o);db.books.push(b);save();detail(b);
+  };
+  $('s').onclick=()=>search($('t').value.trim(),$('a').value.trim(),$('out'),create);
+  $('m').onclick=()=>create({title:$('t').value.trim(),author:$('a').value.trim()});
+}
+
+function detail(b){
+  const f=(k,l,type='text')=>`<label>${l}<input id="${k}" type="${type}" value="${esc(b[k])}"></label>`;
+  app.innerHTML=`<button id="back">Retour</button>
+  <h2>${esc(b.title)}</h2>${b.cover?`<img class="cover" src="${esc(b.cover)}" alt="">`:''}
+  <h3>Résumé</h3><p>${esc(b.summary||'N/A')}</p>${b.summary?'<small>Source : Google Books</small>':''}
+  <button id="s">Chercher les infos du livre</button><div id="out"></div>
+  <p>Note des lecteurs : ${esc(b.pubRating||'N/A')}. Durée estimée : ${hours(b)?hours(b)+' h':'N/A'}</p>
+  ${f('title','Titre')}${f('author','Auteur')}${f('genre','Genre')}${f('mood','Ambiance')}${f('pages','Nombre de pages','number')}${f('pub','Première publication','number')}
+  <label>Statut<select id="status">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===b.status?'selected':''}>${v}</option>`).join('')}</select></label>
+  ${f('start','Début','date')}${f('end','Fin','date')}${f('year','Année de lecture (si date inconnue)','number')}
+  <label>Note<select id="rating">${['',1,2,3,4,5].map(n=>`<option value="${n}" ${String(n)===String(b.rating)?'selected':''}>${n?n+'/5':'Sans note'}</option>`).join('')}</select></label>
+  <label>Avis<textarea id="review" rows="4">${esc(b.review)}</textarea></label>
+  <label>Citations<textarea id="quotes" rows="4">${esc(b.quotes)}</textarea></label>
+  <div class="row"><button class="p" id="ok">Enregistrer</button><button id="del">Supprimer</button></div>`;
+  const read=()=>(['genre','mood','pages','pub','title','author','status','start','end','year','rating','review','quotes'].forEach(k=>b[k]=$(k).value));
+  $('back').onclick=home;
+  $('s').onclick=()=>search(b.title,b.author,$('out'),x=>{read();['summary','cover','genre','pages','pubRating','pub'].forEach(k=>b[k]=x[k]||b[k]);save();detail(b)});
+  $('status').onchange=e=>{
+    if(e.target.value==='doing'&&!$('start').value)$('start').value=today();
+    if(e.target.value==='done'&&b.status!=='done'&&!$('end').value)$('end').value=today();
+  };
+  $('ok').onclick=()=>{read();save();home()};
+  let armed=false;
+  $('del').onclick=e=>{if(!armed){armed=true;e.target.textContent='Toucher encore pour supprimer';return}db.books=db.books.filter(x=>x!==b);save();home()};
+  scrollTo(0,0);
+}
+
+// Un format = une fonction qui renvoie [{title,author,done}].
+function split(t){const p=t.split(/\s[-–—]\s/);const a=p.length>1?p.pop():'';return{title:p.join(' - ').trim(),author:a.trim()}}
+function parseNote(text){
+  return text.split('\n').map(l=>l.match(/^\s*(?:[-*]\s*)?(◦|○|•|✓|✔|☑|\[\s*[xX]?\s*\])\s*(.+)/)).filter(Boolean).map(m=>{
+    const tag=[...m[2].matchAll(/==(.*?)==/g)].map(a=>a[1].trim()).join(', ');
+    const r=split(m[2].replace(/==.*?==/g,'').replace(/[\s\-–—]+$/,''));
+    return{title:r.title,author:tag||r.author,done:/[✓✔☑xX]/.test(m[1])};
+  });
+}
+function importer(){
+  app.innerHTML=`<h2>Importer ma note</h2>
+  <label>Colle le texte ici<textarea id="txt" rows="10"></textarea></label>
+  <label><input type="checkbox" id="first" ${db.firstImportDone?'':'checked'}> Premier import : compter les livres lus en 2026</label>
+  <button class="p" id="go">Vérifier avant d’importer</button><div id="out"></div>`;
+  $('go').onclick=()=>{
+    const rows=parseNote($('txt').value);
+    if(!rows.length){$('out').innerHTML='<p>Aucune ligne reconnue.</p>';return}
+    $('out').innerHTML=`<p>${rows.length} ligne(s). Complète les auteurs manquants puis confirme.</p>`+rows.map((r,i)=>`<div class="box"><label><input type="checkbox" id="c${i}" checked> ${r.done?'Lu':'Importer'}</label><input id="t${i}" value="${esc(r.title)}" placeholder="Titre"><input id="a${i}" value="${esc(r.author)}" placeholder="Auteur à compléter"><button data-i="${i}">Inverser titre et auteur</button></div>`).join('')+'<button class="p" id="ok">Importer les livres cochés</button>';
+    $('out').querySelectorAll('button[data-i]').forEach(e=>e.onclick=()=>{const t=$('t'+e.dataset.i),a=$('a'+e.dataset.i);[t.value,a.value]=[a.value,t.value]});
+    $('ok').onclick=()=>{
+      const first=$('first').checked;
+      rows.forEach((r,i)=>{
+        const title=$('t'+i).value.trim(),author=$('a'+i).value.trim();
+        if(!$('c'+i).checked||!title)return;
+        const old=db.books.find(b=>norm(b.title)===norm(title)&&norm(b.author)===norm(author));
+        if(old)return;
+        db.books.push(newBook({title,author,status:r.done?'done':'todo',year:r.done&&first?'2026':'',imported:true}));
+      });
+      db.firstImportDone=true;
+      save();tab='todo';home();
+    };
+  };
+}
+
+async function backup(){
+  const file=new File([JSON.stringify(db)],'lectures-'+today()+'.json',{type:'application/json'});
+  if(navigator.canShare?.({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click();
+}
+async function restore(e){
+  try{
+    const d=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(d.books))throw 0;
+    if(!confirm('Remplacer les données actuelles par cette sauvegarde ?'))return;
+    db=d;db.goals=db.goals||{};db.books=db.books.map(b=>newBook(b));locked=false;save();home();
+  }catch(x){alert('Ce fichier n’est pas une sauvegarde valide.')}
+}
+home();
+document.addEventListener('touchstart',()=>{},{passive:true});
+</script></body></html>
